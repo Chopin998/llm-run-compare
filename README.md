@@ -42,11 +42,30 @@ differences. These are distinct summaries. The four trade-off counts exclude
 pairs with either metric tied. Small samples produce noisy descriptive values;
 this is a regression gate, not a significance test.
 
+## Compare categories
+
+Pass a separate synthetic-safe JSONL map containing exactly `case_id` and
+`group`, e.g. `{"case_id":"fixture-013","group":"extraction"}`.
+Group reports pair rows within each group and keep the overall metrics unchanged.
+Unmapped run IDs and unused map IDs are reported separately; groups that occur
+only in one run have no quality or latency estimate.
+
+```sh
+python llm_run_compare.py examples/baseline.jsonl examples/candidate.jsonl \
+  --groups examples/groups.jsonl --min-group-paired 2
+```
+
+This example exits 1: extraction has one pair and reasoning has two. The
+optional `--min-group-paired` gate also fails if any observed fixture ID lacks
+a mapping; unused map IDs are informational. Use opaque category labels,
+not client names or other identifying details. With no `--groups`, the
+report and JSON shape are unchanged.
+
 ## 中文速览
 
 按同一题目 ID 配对比较两次模型评测，输出质量均分、胜平负、P95 延时、
 逐题延时差中位数及快慢与质量之间的取舍。缺失或新增题目单独列出；可在
-CI 中设定质量降幅和延时涨幅阈值。示例数据是虚构的，不需要联网或 API Key。
+CI 中设定质量降幅和延时涨幅阈值。分类映射表支持分组比较，并可单独检查每类是否有足够的配对样本。示例数据是虚构的，不需要联网或 API Key。
 
 ## Maintenance
 

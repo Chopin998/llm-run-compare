@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
+from collections.abc import Callable
 import json
 import math
 import re
@@ -35,30 +37,49 @@ def number(value: object, minimum: float, maximum: float, label: str) -> float:
     return float(value)
 
 
-def load(path: Path) -> dict[str, Run]:
-    runs = {}
+def parse_run(row: dict) -> Run:
+    return Run(
+        number(row["score"], 0, 1, "score"),
+        number(row["latency_ms"], 0, 86_400_000, "latency_ms"),
+    )
+
+
+def parse_group(row: dict) -> str:
+    group = row["group"]
+    if not isinstance(group, str) or not CASE_PATTERN.fullmatch(group):
+        raise ValueError("group must be an opaque label of 1–80 allowed characters")
+    return group
+
+
+def load_rows(path: Path, fields: set[str], parse: Callable) -> dict:
+    records = {}
     with path.open(encoding="utf-8") as source:
         for line_number, line in enumerate(source, 1):
             if not line.strip():
                 continue
             try:
                 row = json.loads(line, object_pairs_hook=unique_object)
-                if not isinstance(row, dict) or set(row) != FIELDS:
-                    raise ValueError("expected exactly case_id, score and latency_ms")
+                if not isinstance(row, dict) or set(row) != fields:
+                    raise ValueError(f"expected exactly {', '.join(sorted(fields))}")
                 case_id = row["case_id"]
                 if not isinstance(case_id, str) or not CASE_PATTERN.fullmatch(case_id):
                     raise ValueError("case_id must be an opaque identifier of 1–80 allowed characters")
-                if case_id in runs:
+                if case_id in records:
                     raise ValueError("case_id is repeated")
-                runs[case_id] = Run(
-                    number(row["score"], 0, 1, "score"),
-                    number(row["latency_ms"], 0, 86_400_000, "latency_ms"),
-                )
+                records[case_id] = parse(row)
             except (ValueError, RecursionError) as exc:
                 # Do not print original input or echo potentially sensitive values.
                 reason = "invalid JSON" if isinstance(exc, (json.JSONDecodeError, RecursionError)) else str(exc)
                 raise ValueError(f"{path}:{line_number}: {reason}") from None
-    return runs
+    return records
+
+
+def load(path: Path) -> dict[str, Run]:
+    return load_rows(path, FIELDS, parse_run)
+
+
+def load_groups(path: Path) -> dict[str, str]:
+    return load_rows(path, {"case_id", "group"}, parse_group)
 
 
 def p95(values: list[float]) -> float:
@@ -110,6 +131,28 @@ def compare(baseline: dict[str, Run], candidate: dict[str, Run]) -> dict:
     return result
 
 
+def compare_groups(
+    baseline: dict[str, Run], candidate: dict[str, Run], groups: dict[str, str]
+) -> dict:
+    grouped_baseline: dict[str, dict[str, Run]] = defaultdict(dict)
+    grouped_candidate: dict[str, dict[str, Run]] = defaultdict(dict)
+    # Single pass through the observed IDs, so many groups do not multiply work.
+    for case_id, group in groups.items():
+        if case_id in baseline:
+            grouped_baseline[group][case_id] = baseline[case_id]
+        if case_id in candidate:
+            grouped_candidate[group][case_id] = candidate[case_id]
+    observed = baseline.keys() | candidate.keys()
+    return {
+        "summaries": {
+            group: compare(grouped_baseline.get(group, {}), grouped_candidate.get(group, {}))
+            for group in sorted(grouped_baseline.keys() | grouped_candidate.keys())
+        },
+        "unmapped_ids": sorted(observed - groups.keys()),
+        "unused_mapping_ids": sorted(groups.keys() - observed),
+    }
+
+
 def format_report(result: dict) -> str:
     lines = [
         f"Paired cases: {result['paired']}",
@@ -127,6 +170,21 @@ def format_report(result: dict) -> str:
             f"  better/faster {trade['quality_up_latency_down']}; worse/slower {trade['quality_down_latency_up']}; "
             f"better/slower {trade['quality_up_latency_up']}; worse/faster {trade['quality_down_latency_down']}",
         ]
+    if "groups" in result:
+        grouping = result["groups"]
+        lines.append("Groups:")
+        for group, summary in grouping["summaries"].items():
+            line = (
+                f"  {group}: {summary['paired']} paired; "
+                f"{len(summary['baseline_only'])} baseline-only, {len(summary['candidate_only'])} candidate-only"
+            )
+            if summary["paired"]:
+                line += (f"; quality Δ {summary['score']['mean_delta']:+.4f}; "
+                         f"p95 Δ {summary['latency_ms']['p95_delta']:+.1f} ms")
+            lines.append(line)
+        for field, name in (("unmapped_ids", "Unmapped run IDs"), ("unused_mapping_ids", "Unused map IDs")):
+            ids = grouping[field]
+            lines.append(f"  {name} ({len(ids)}): {', '.join(ids) or 'none'}")
     if result["violations"]:
         lines += ["Gate: FAIL", *[f"  - {item}" for item in result["violations"]]]
     else:
@@ -162,10 +220,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--strict-coverage", action="store_true", help="fail if either input has unmatched cases")
     parser.add_argument("--max-score-drop", type=threshold, metavar="FRACTION", help="fail above this mean drop on a 0–1 scale")
     parser.add_argument("--max-p95-increase-ms", type=threshold, metavar="MS", help="fail above this increase in paired-run p95")
+    parser.add_argument("--groups", type=Path, metavar="JSONL", help="compare grouped fixtures using a separate case_id-to-group map")
+    parser.add_argument("--min-group-paired", type=positive_integer, metavar="N", help="fail if any observed group has fewer than N pairs or any run ID lacks a group")
     parser.add_argument("--json", action="store_true", help="emit structured JSON")
     args = parser.parse_args(argv)
+    if args.min_group_paired is not None and args.groups is None:
+        parser.error("--min-group-paired requires --groups")
     try:
-        result = compare(load(args.baseline), load(args.candidate))
+        baseline, candidate = load(args.baseline), load(args.candidate)
+        result = compare(baseline, candidate)
+        if args.groups is not None:
+            result["groups"] = compare_groups(baseline, candidate, load_groups(args.groups))
     except (OSError, ValueError) as exc:
         print(f"Input error: {exc}", file=sys.stderr)
         return 2
@@ -183,6 +248,13 @@ def main(argv: list[str] | None = None) -> int:
             violations.append(f"mean quality drop exceeded {score_tol:g}")
         if latency_tol is not None and result["latency_ms"]["p95_delta"] > latency_tol + 1e-9:
             violations.append(f"p95 latency increase exceeded {latency_tol:g} ms")
+    if args.min_group_paired is not None:
+        grouping = result["groups"]
+        if grouping["unmapped_ids"]:
+            violations.append("group map is missing observed fixture IDs")
+        for group, summary in grouping["summaries"].items():
+            if summary["paired"] < args.min_group_paired:
+                violations.append(f"group {group}: paired fixture count below {args.min_group_paired}")
     result["violations"] = violations
     print(json.dumps(result, indent=2, allow_nan=False) if args.json else format_report(result))
     return 1 if violations else 0

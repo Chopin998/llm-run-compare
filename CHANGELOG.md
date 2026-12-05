@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Added a separate group map and per-group paired metrics, leaving the overall
+  report unchanged. Explicitly report unmapped fixtures and unused map entries.
+- Added an optional minimum paired count per group, with a mapping completeness
+  check to prevent undersized categories passing unnoticed.
+
 ## 0.1.1 (2026-12-05)
 
 - Added `--min-paired` to reject comparisons with too few common fixtures,

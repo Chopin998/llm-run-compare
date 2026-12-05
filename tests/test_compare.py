@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from llm_run_compare import Run, compare, load, main, p95
+from llm_run_compare import Run, compare, compare_groups, load, load_groups, main, p95
 
 
 class CompareTests(unittest.TestCase):
@@ -71,6 +71,45 @@ class CompareTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(main([*cli, "4", "--json"]), 1)
         self.assertEqual(json.loads(output.getvalue())["violations"], ["paired fixture count below 4"])
+
+    def test_grouped_metrics_preserve_pairing_and_show_mapping_gaps(self):
+        global_baseline = {"a": Run(.5, 20), "b": Run(.8, 35), "shared": Run(.5, 20)}
+        global_candidate = {"a": Run(.7, 25), "new": Run(.7, 40), "shared": Run(.4, 30)}
+        mapping = {"a": "reasoning", "b": "baseline", "new": "candidate", "neither": "unused"}
+        groups = compare_groups(global_baseline, global_candidate, mapping)
+        self.assertEqual(groups["unmapped_ids"], ["shared"])
+        self.assertEqual(groups["unused_mapping_ids"], ["neither"])
+        self.assertEqual(list(groups["summaries"]), ["baseline", "candidate", "reasoning"])
+        self.assertIsNone(groups["summaries"]["baseline"]["score"])
+        self.assertEqual(groups["summaries"]["baseline"]["baseline_only"], ["b"])
+        self.assertEqual(groups["summaries"]["candidate"]["candidate_only"], ["new"])
+        self.assertAlmostEqual(groups["summaries"]["reasoning"]["score"]["mean_delta"], .2)
+        self.assertEqual(groups["summaries"]["reasoning"]["latency_ms"]["p95_delta"], 5)
+
+    def test_group_cli_gate_and_overall_metrics(self):
+        command = ["examples/baseline.jsonl", "examples/candidate.jsonl", "--groups",
+                   "examples/groups.jsonl", "--min-group-paired", "2", "--json"]
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(command), 1)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["paired"], 3)
+        self.assertEqual(payload["groups"]["summaries"]["reasoning"]["paired"], 2)
+        self.assertEqual(payload["violations"], ["group extraction: paired fixture count below 2"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            command[-2] = "1"
+            self.assertEqual(main(command), 0)
+
+    def test_group_mapping_blocks_unmapped_and_rejects_unsafe_labels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "groups.jsonl")
+            path.write_text('{"case_id":"synthetic-01","group":"pass"}', encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["examples/baseline.jsonl", "examples/candidate.jsonl", "--groups",
+                                      str(path), "--min-group-paired", "1", "--json"]), 1)
+            self.assertEqual(json.loads(output.getvalue())["violations"], ["group map is missing observed fixture IDs"])
+            path.write_text('{"case_id":"synthetic-01","group":"names@example.invalid"}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "opaque label"):
+                load_groups(path)
 
     def test_input_error_exit_code(self):
         with contextlib.redirect_stderr(io.StringIO()) as error:

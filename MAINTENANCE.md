@@ -7,6 +7,6 @@ behavior change, and describe shipped changes in the changelog.
 
 ## Backlog
 
-1. Add optional grouped summaries from a separate, synthetic-safe category map.
+1. Add grouped JSON data to the documented CI smoke test once published.
 2. Add reproducible paired bootstrap intervals as an opt-in diagnostic, without
    calling small-sample intervals evidence of significance.
