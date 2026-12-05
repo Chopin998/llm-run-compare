@@ -1,0 +1,4 @@
+{"case_id":"synthetic-03","score":0.8,"latency_ms":300}
+{"case_id":"synthetic-02","score":0.7,"latency_ms":800}
+{"case_id":"synthetic-01","score":0.9,"latency_ms":1500}
+{"case_id":"synthetic-new","score":0.0,"latency_ms":4200}
