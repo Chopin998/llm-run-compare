@@ -19,7 +19,8 @@ exceeds 100 ms. Exit codes: 0 (report generated and configured gates pass),
 
 ## Input contract
 
-Supply two UTF-8 JSONL files, with one object per non-blank line.
+Supply two UTF-8 JSONL files, with one object per non-blank line. An optional
+UTF-8 BOM is allowed at the start of each run file and the group map.
 For example: `{"case_id":"fixture-013","score":0.8,"latency_ms":302}`.
 
 - `case_id`: a unique opaque ID per file, using letters, digits, and optionally

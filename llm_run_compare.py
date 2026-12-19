@@ -53,7 +53,8 @@ def parse_group(row: dict) -> str:
 
 def load_rows(path: Path, fields: set[str], parse: Callable) -> dict:
     records = {}
-    with path.open(encoding="utf-8") as source:
+    # Windows JSONL exports may have a UTF-8 BOM at byte zero.
+    with path.open(encoding="utf-8-sig") as source:
         for line_number, line in enumerate(source, 1):
             if not line.strip():
                 continue

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed imports of UTF-8 JSONL files with a leading BOM, including both run
+  inputs and group maps exported by Windows tools.
+
 - Added a separate group map and per-group paired metrics, leaving the overall
   report unchanged. Explicitly report unmapped fixtures and unused map entries.
 - Added an optional minimum paired count per group, with a mapping completeness
